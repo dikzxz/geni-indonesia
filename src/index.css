@@ -1,0 +1,5 @@
+@import 'tailwindcss';
+
+.leaflet-heatmap-layer {
+  opacity: 0.55;
+}
