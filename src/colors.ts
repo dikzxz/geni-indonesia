@@ -17,7 +17,7 @@ export const HEAT_GRADIENT = {
   1: '#7f0000',
 }
 
-export const FIRE_COLORS = { outer: '#e53935', inner: '#ffca28' }
+export const FIRE_COLORS = { outer: '#F28C38', inner: '#E8505B' }
 export const CLUSTER_COLORS = {
   large: '#7f1d1d',
   medium: '#ef4444',

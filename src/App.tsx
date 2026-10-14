@@ -16,6 +16,8 @@ import { AQI_COLORS, DASHBOARD_COLORS } from './colors'
 import { cartoTileUrl, hasCartoKey } from './carto'
 import PM25Layer from './PM25Layer'
 import { loadPM25Grid, type PM25Point } from './pm25'
+import WindLayer from './WindLayer'
+import { loadWindGrid, type WindPoint } from './wind'
 
 const LABEL_PANE = 'voyagerLabels'
 
@@ -52,7 +54,7 @@ export default function App() {
   const [range, setRange] = useState<number>(DEFAULT_RANGE)
   const [data, setData] = useState<DataState>(initialDataState)
   const [selected, setSelected] = useState<Hotspot | null>(null)
-  const [heatOn, setHeatOn] = useState(true)
+  const [heatOn, setHeatOn] = useState(false)
   const [firesOn, setFiresOn] = useState(true)
   const [layersOpen, setLayersOpen] = useState(true)
   const [airOn, setAirOn] = useState(false)
@@ -60,6 +62,11 @@ export default function App() {
   const [pm25Loading, setPM25Loading] = useState(false)
   const [pm25Error, setPM25Error] = useState('')
   const pm25Started = useRef(false)
+  const [windOn, setWindOn] = useState(false)
+  const [windPoints, setWindPoints] = useState<WindPoint[] | null>(null)
+  const [windLoading, setWindLoading] = useState(false)
+  const [windError, setWindError] = useState('')
+  const windStarted = useRef(false)
 
   const toggleAir = () => {
     if (airOn) {
@@ -78,6 +85,25 @@ export default function App() {
         setPM25Error(error instanceof Error ? error.message : 'Data kualitas udara gagal dimuat.')
       })
       .finally(() => setPM25Loading(false))
+  }
+
+  const toggleWind = () => {
+    if (windOn) {
+      setWindOn(false)
+      return
+    }
+    setWindOn(true)
+    if (windPoints || windStarted.current) return
+    windStarted.current = true
+    setWindLoading(true)
+    setWindError('')
+    loadWindGrid()
+      .then(setWindPoints)
+      .catch((error: unknown) => {
+        windStarted.current = false
+        setWindError(error instanceof Error ? error.message : 'Data angin gagal dimuat.')
+      })
+      .finally(() => setWindLoading(false))
   }
 
   useEffect(() => {
@@ -160,6 +186,7 @@ export default function App() {
           />
           <HeatLayer hotspots={data.hotspots} visible={heatOn} />
           {airOn && pm25Points && <PM25Layer points={pm25Points} />}
+          {windOn && windPoints && <WindLayer points={windPoints} />}
           {firesOn && <HotspotLayer
               hotspots={data.hotspots}
               onSelect={(hotspot) => setSelected(hotspot ? { ...hotspot } : null)}
@@ -191,16 +218,24 @@ export default function App() {
             <LayerButton icon="🌫️" label="Kualitas udara (PM2.5)" active={airOn} onClick={toggleAir} />
             {pm25Loading && <p role="status" className="px-3 text-xs text-slate-600">Memuat data kualitas udara…</p>}
             {pm25Error && <p role="alert" className="px-3 text-xs text-red-700">{pm25Error}</p>}
+            <LayerButton icon="💨" label="Angin" active={windOn} onClick={toggleWind} />
+            {windLoading && <p role="status" className="px-3 text-xs text-slate-600">Memuat data angin…</p>}
+            {windError && <p role="alert" className="px-3 text-xs text-red-700">{windError}</p>}
           </div>}
         </section>
-        <div aria-label="Legenda kategori kualitas udara" className="absolute bottom-3 left-3 right-3 z-[1050] flex snap-x gap-1 overflow-x-auto rounded-2xl border border-slate-200 bg-white/95 p-2 shadow-lg backdrop-blur sm:left-1/2 sm:right-auto sm:w-max sm:max-w-[calc(100%-2rem)] sm:-translate-x-1/2">
+        {airOn && <div aria-label="Legenda kategori kualitas udara" className="absolute bottom-3 left-3 right-3 z-[1050] flex snap-x gap-1 overflow-x-auto rounded-2xl border border-slate-200 bg-white/95 p-2 shadow-lg backdrop-blur sm:right-auto sm:w-max sm:max-w-[calc(100%-1.5rem)]">
           {AQI_COLORS.map(({ label, color }) => (
             <div key={label} className="flex min-w-[6.5rem] max-w-[10rem] shrink-0 snap-start items-center gap-2 rounded-xl px-2 py-1.5 text-xs text-slate-700 sm:min-w-0">
               <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: color }} />
               <span className="leading-tight">{label}</span>
             </div>
           ))}
-        </div>
+        </div>}
+        {windOn && <div aria-label="Legenda kecepatan angin" className="absolute bottom-20 right-3 z-[1050] flex items-center gap-2 rounded-xl border border-slate-200 bg-white/95 px-3 py-2 text-xs text-slate-700 shadow-lg backdrop-blur">
+          <span className="text-base" aria-hidden="true">💨</span>
+          <span>Kecepatan angin (m/s)</span>
+          <span className="font-semibold">0 — 5 — 10+</span>
+        </div>}
       </div>
     </div>
   )

@@ -1,13 +1,20 @@
 import { useEffect, useMemo, useState } from 'react'
 import { DomUtil } from 'leaflet'
-import { Popup, useMap } from 'react-leaflet'
+import { GeoJSON as GeoJSONLayer, Popup, useMap } from 'react-leaflet'
 import { createPM25Interpolator, pm25Category, pm25Color, type PM25Point } from './pm25'
+import { INDONESIA_BOUNDARY } from './indonesia-boundary'
 
 const PANE_NAME = 'pm25Pane'
+const BOUNDARY_PANE = 'pm25BoundaryPane'
 const PIXEL_STEP = 4
 
 export default function PM25Layer({ points }: { points: PM25Point[] }) {
   const map = useMap()
+  if (!map.getPane(BOUNDARY_PANE)) {
+    const pane = map.createPane(BOUNDARY_PANE)
+    pane.style.zIndex = '410'
+    pane.style.pointerEvents = 'none'
+  }
   const interpolate = useMemo(() => createPM25Interpolator(points), [points])
   const [sample, setSample] = useState<{ lat: number; lng: number; value: number } | null>(null)
 
@@ -23,7 +30,7 @@ export default function PM25Layer({ points }: { points: PM25Point[] }) {
     canvas.style.position = 'absolute'
     canvas.style.left = '0'
     canvas.style.top = '0'
-    canvas.style.opacity = '0.6'
+    canvas.style.opacity = '0.75'
     canvas.style.pointerEvents = 'none'
     pane.appendChild(canvas)
     map.attributionControl.addAttribution('Data kualitas udara: Open-Meteo (CAMS)')
@@ -54,7 +61,7 @@ export default function PM25Layer({ points }: { points: PM25Point[] }) {
             Math.min(py * PIXEL_STEP + PIXEL_STEP / 2, size.y),
           ])
           const value = interpolate(lat, lng) ?? 0
-          const [r, g, b] = pm25Color(value)
+          const [r, g, b] = pm25Color(Math.min(value, 300))
           const offset = (py * width + px) * 4
           image.data[offset] = r
           image.data[offset + 1] = g
@@ -93,12 +100,22 @@ export default function PM25Layer({ points }: { points: PM25Point[] }) {
     }
   }, [map, interpolate])
 
-  return sample ? (
-    <Popup position={[sample.lat, sample.lng]}>
-      <div className="text-sm leading-5">
-        <strong>PM2.5: {sample.value.toFixed(1)} µg/m³</strong>
-        <div>{pm25Category(sample.value)}</div>
-      </div>
-    </Popup>
-  ) : null
+  return (
+    <>
+      <GeoJSONLayer
+        data={INDONESIA_BOUNDARY}
+        pane={BOUNDARY_PANE}
+        interactive={false}
+        style={{ color: '#ffffff', weight: 1, opacity: 0.8, fill: false }}
+      />
+      {sample && (
+        <Popup position={[sample.lat, sample.lng]}>
+          <div className="text-sm leading-5">
+            <strong>PM2.5: {sample.value.toFixed(1)} µg/m³</strong>
+            <div>{pm25Category(sample.value)}</div>
+          </div>
+        </Popup>
+      )}
+    </>
+  )
 }
