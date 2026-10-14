@@ -2,5 +2,5 @@
 @import './styles/tokens.css';
 
 .leaflet-heatmap-layer {
-  opacity: 0.55;
+  opacity: 0.35;
 }

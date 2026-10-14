@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Marker, useMap } from 'react-leaflet'
 import Supercluster from 'supercluster'
 import type { Hotspot } from './firms'
-import { clusterColor, FIRE_COLORS } from './colors'
+import { clusterCategory, FIRE_COLORS, MAP_OVERLAY_COLORS } from './colors'
 
 type ViewState = {
   bounds: [number, number, number, number]
@@ -20,7 +20,7 @@ function readView(map: LeafletMap): ViewState {
 
 const FIRE_ICON = divIcon({
   className: '',
-  html: `<div style="width:28px;height:28px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.22);display:flex;align-items:center;justify-content:center"><svg viewBox="0 0 24 24" width="18" height="18" xmlns="http://www.w3.org/2000/svg"><path d="M12 2c0 0-1.5 2.5-3.5 5S6 12 6 14.5C6 18 8.7 21 12 21s6-3 6-6.5c0-3-1.5-5.5-3.5-8S12 2 12 2z" fill="${FIRE_COLORS.outer}"/><path d="M12 13c-1.5 1.4-2.7 2.6-2.7 4.1 0 1.6 1.2 2.8 2.7 2.8s2.7-1.2 2.7-2.8c0-1.5-1.2-2.7-2.7-4.1z" fill="${FIRE_COLORS.inner}"/></svg></div>`,
+  html: `<div style="width:28px;height:28px;border-radius:50%;background:var(--map-white);box-shadow:var(--marker-shadow);display:flex;align-items:center;justify-content:center"><svg viewBox="0 0 24 24" width="18" height="18" xmlns="http://www.w3.org/2000/svg"><path d="M12 2c0 0-1.5 2.5-3.5 5S6 12 6 14.5C6 18 8.7 21 12 21s6-3 6-6.5c0-3-1.5-5.5-3.5-8S12 2 12 2z" fill="${FIRE_COLORS.outer}"/><path d="M12 13c-1.5 1.4-2.7 2.6-2.7 4.1 0 1.6 1.2 2.8 2.7 2.8s2.7-1.2 2.7-2.8c0-1.5-1.2-2.7-2.7-4.1z" fill="${FIRE_COLORS.inner}"/></svg></div>`,
   iconSize: [28, 28],
   iconAnchor: [14, 14],
 })
@@ -30,10 +30,10 @@ const clusterIconCache = new Map<number, DivIcon>()
 function clusterIcon(count: number): DivIcon {
   const cached = clusterIconCache.get(count)
   if (cached !== undefined) return cached
-  const color = clusterColor(count)
+  const { color, textColor } = clusterCategory(count)
   const icon = divIcon({
     className: '',
-    html: `<div role="img" aria-label="${count} titik panas dalam cluster" title="${count} titik panas dalam cluster" style="width:40px;height:40px;border-radius:50%;background:${color};border:2px solid rgba(255,255,255,.9);box-shadow:0 1px 4px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;color:#fff;font:700 12px/1 system-ui,sans-serif">${count}</div>`,
+    html: `<div role="img" aria-label="${count} titik panas dalam cluster" title="${count} titik panas dalam cluster" style="width:40px;height:40px;border-radius:50%;background:${color};border:2px solid ${MAP_OVERLAY_COLORS.clusterOutline};box-shadow:var(--marker-shadow);display:flex;align-items:center;justify-content:center;color:${textColor};font:700 12px/1 system-ui,sans-serif">${count}</div>`,
     iconSize: [40, 40],
     iconAnchor: [20, 20],
   })

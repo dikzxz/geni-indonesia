@@ -22,8 +22,21 @@ import WindLayer from './WindLayer'
 import { loadWindGrid, type WindPoint } from './wind'
 import { requestNominatim } from './nominatim'
 import { currentTemperature } from './weather'
+import SmokeLayer from './SmokeLayer'
+import {
+  buildSmokePrediction,
+  loadHourlySmokeWinds,
+  reverseSmokeArea,
+  smokeRouteSamples,
+  windDirectionLabel,
+  type SmokePlace,
+  type SmokePrediction,
+  type SmokeSource,
+  type SmokeWindTrack,
+} from './smoke'
+import { SMOKE_COLORS } from './colors'
 
-const LABEL_PANE = 'voyagerLabels'
+const LABEL_PANE = 'labels'
 type Theme = 'light' | 'dark'
 type SearchResult = { place_id: number; display_name: string; lat: string; lon: string }
 type AreaDetail = {
@@ -34,8 +47,30 @@ type Detail =
   | { kind: 'hotspot'; hotspot: Hotspot }
   | { kind: 'pm25'; lat: number; lng: number; value: number }
   | { kind: 'location'; lat: number; lng: number }
+  | { kind: 'smoke'; sourceId: string }
   | AreaDetail
   | null
+
+type SmokeHorizon = 6 | 12 | 24
+type SmokeAffectedPlace = { sourceId: string; place: SmokePlace; etaHour: number; hotspotCount: number }
+
+function groupSignificantHotspots(hotspots: Hotspot[]): SmokeSource[] {
+  const cells = new Map<string, SmokeSource>()
+  for (const hotspot of hotspots) {
+    const lat = Math.round(hotspot.lat * 2) / 2
+    const lng = Math.round(hotspot.lng * 2) / 2
+    const id = `${lat.toFixed(1)}:${lng.toFixed(1)}`
+    const existing = cells.get(id) ?? { id, lat, lng, hotspotCount: 0, totalFrp: 0 }
+    existing.hotspotCount += 1
+    const frp = Number.parseFloat(hotspot.frp)
+    if (Number.isFinite(frp) && frp > 0) existing.totalFrp += frp
+    cells.set(id, existing)
+  }
+  return [...cells.values()]
+    .filter((cell) => cell.hotspotCount >= 50 || cell.totalFrp >= 500)
+    .sort((a, b) => b.totalFrp - a.totalFrp || b.hotspotCount - a.hotspotCount)
+    .slice(0, 15)
+}
 
 function readTheme(): Theme {
   try {
@@ -55,18 +90,22 @@ function hasManualTheme(): boolean {
   }
 }
 
-function LabelsLayer() {
+function LabelsLayer({ theme }: { theme: Theme }) {
   const map = useMap()
   if (!map.getPane(LABEL_PANE)) {
     const pane = map.createPane(LABEL_PANE)
     pane.style.zIndex = '650'
     pane.style.pointerEvents = 'none'
   }
+  const markerPane = map.getPane('markerPane')
+  const popupPane = map.getPane('popupPane')
+  if (markerPane) markerPane.style.zIndex = '700'
+  if (popupPane) popupPane.style.zIndex = '800'
   return (
     <TileLayer
       pane={LABEL_PANE}
       attribution='&copy; <a href="https://carto.com/attributions">CARTO</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-      url={cartoTileUrl('voyager_only_labels')}
+      url={cartoTileUrl(theme === 'dark' ? 'dark_only_labels' : 'positron_only_labels')}
     />
   )
 }
@@ -100,7 +139,7 @@ function MapClickInspector({ onMapClick }: { onMapClick: (point: { lat: number; 
 }
 
 function FlameMark() {
-  return <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none"><path d="M13.1 2.5c.5 3.6-2.8 4.7-2.2 7.3.3 1.1 1.2 1.7 2.1 1.9-.1-1.7 1.1-2.5 1.8-3.6 2.2 2.2 3.7 4.4 3.7 7a6.5 6.5 0 1 1-13 0c0-3.6 2.4-6.6 7.6-12.6Z" fill="currentColor"/><path d="M12.2 13.1c.4 1.3-.8 2-.8 3.3a1.8 1.8 0 1 0 3.6 0c0-1.2-.9-2.4-2.8-3.3Z" fill="#fff" opacity=".9"/></svg>
+  return <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none"><path d="M13.1 2.5c.5 3.6-2.8 4.7-2.2 7.3.3 1.1 1.2 1.7 2.1 1.9-.1-1.7 1.1-2.5 1.8-3.6 2.2 2.2 3.7 4.4 3.7 7a6.5 6.5 0 1 1-13 0c0-3.6 2.4-6.6 7.6-12.6Z" fill="currentColor"/><path d="M12.2 13.1c.4 1.3-.8 2-.8 3.3a1.8 1.8 0 1 0 3.6 0c0-1.2-.9-2.4-2.8-3.3Z" fill="var(--text-on-accent)" opacity=".9"/></svg>
 }
 
 function RangeControl({ value, onChange }: { value: number; onChange: (days: number) => void }) {
@@ -121,9 +160,9 @@ function LayerRow({
 }
 
 function confidenceBadge(confidence: Hotspot['confidence']) {
-  if (confidence === 'high') return { label: 'Keyakinan tinggi', color: '#16814b', background: '#e6f7ed' }
-  if (confidence === 'low') return { label: 'Keyakinan rendah', color: '#9a5800', background: '#fff2d9' }
-  return { label: 'Keyakinan sedang', color: '#356caa', background: '#e8f1ff' }
+  if (confidence === 'high') return { label: 'Keyakinan tinggi', color: 'var(--text)', background: 'var(--bg-page)' }
+  if (confidence === 'low') return { label: 'Keyakinan rendah', color: 'var(--text)', background: 'var(--bg-page)' }
+  return { label: 'Keyakinan sedang', color: 'var(--text)', background: 'var(--bg-page)' }
 }
 
 function healthAdvice(category: string) {
@@ -139,15 +178,43 @@ function healthAdvice(category: string) {
 
 function AreaDetailCard({ detail }: { detail: AreaDetail }) {
   const category = detail.pm25 === null ? null : pm25Category(detail.pm25)
-  const categoryColor = category ? AQI_COLORS.find((item) => item.label === category)?.color ?? '#607488' : '#607488'
+  const categoryColor = category ? AQI_COLORS.find((item) => item.label === category)?.color ?? 'var(--text-muted)' : 'var(--text-muted)'
   return <>
     <p className="detail-muted">{detail.province ? `Provinsi ${detail.province}` : detail.placeLoading ? 'Sedang mencari provinsi…' : 'Provinsi tidak teridentifikasi'}</p>
     <p className="detail-line">Titik peta: {detail.lat.toFixed(4)}, {detail.lng.toFixed(4)}</p>
     <div className="area-weather"><strong>Cuaca saat ini</strong><span className="area-temperature">{detail.weatherLoading ? <span className="status-skeleton" aria-label="Memuat suhu" /> : detail.temperature === null ? 'Suhu tidak tersedia' : `${detail.temperature.toFixed(1)} °C`}</span></div>
-    <div className="area-air"><strong>Kualitas udara · PM2.5</strong><div className="area-pm-value">{detail.pm25 === null ? '—' : `${detail.pm25.toFixed(1)} µg/m³`}</div><span className="badge" style={{ color: categoryColor, background: `${categoryColor}22` }}>{category ?? 'Data belum tersedia'}</span>
+    <div className="area-air"><strong>Kualitas udara · PM2.5</strong><div className="area-pm-value">{detail.pm25 === null ? '—' : `${detail.pm25.toFixed(1)} µg/m³`}</div><span className="badge" style={{ color: 'var(--text)', background: `color-mix(in srgb,${categoryColor} 24%,var(--bg-card))` }}>{category ?? 'Data belum tersedia'}</span>
       <p className="detail-line">{category ? healthAdvice(category) : 'Data PM2.5 untuk wilayah ini belum tersedia.'}</p>
     </div>
   </>
+}
+
+function SmokeHorizonControl({ value, onChange }: { value: SmokeHorizon; onChange: (hours: SmokeHorizon) => void }) {
+  return <div className="range-segment smoke-horizon" role="group" aria-label="Horizon prediksi sebaran asap">
+    {([6, 12, 24] as const).map((hours) => <button key={hours} type="button" aria-pressed={value === hours} onClick={() => onChange(hours)}>+{hours} jam</button>)}
+  </div>
+}
+
+function SmokeDetailCard({
+  prediction,
+  places,
+  placesLoading,
+}: {
+  prediction: SmokePrediction
+  places: SmokeAffectedPlace[]
+  placesLoading: boolean
+}) {
+  const sourcePlaces = places.filter((entry) => entry.sourceId === prediction.source.id)
+  return <div className="smoke-detail">
+    <p className="detail-line">Sumber: {prediction.source.hotspotCount} hotspot · FRP {prediction.source.totalFrp.toFixed(0)} MW</p>
+    <p className="detail-line">Angin rata-rata: {prediction.averageSpeedKmh.toFixed(1)} km/jam</p>
+    <p className="detail-line">Arah gerak: ke {windDirectionLabel(prediction.direction)}</p>
+    <strong className="smoke-place-heading">Kota/kabupaten di jalur perkiraan</strong>
+    {placesLoading && <p className="detail-muted">Mencari wilayah di sepanjang jalur…</p>}
+    {!placesLoading && sourcePlaces.length === 0 && <p className="detail-muted">Wilayah terdekat belum berhasil diidentifikasi.</p>}
+    {!placesLoading && sourcePlaces.map(({ place, etaHour }) => <p className="smoke-place-item" key={`${place.name}-${etaHour}`}>{place.name}{place.region ? `, ${place.region}` : ''} <span>~+{etaHour} jam</span></p>)}
+    <p className="smoke-disclaimer">Perkiraan sederhana berdasarkan arah angin, bukan prakiraan resmi BMKG.</p>
+  </div>
 }
 
 function haversineKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
@@ -192,6 +259,20 @@ export default function App() {
   const [windUpdatedAt, setWindUpdatedAt] = useState<number | null>(null)
   const [windError, setWindError] = useState('')
   const windStarted = useRef(false)
+  const [smokeOn, setSmokeOn] = useState(false)
+  const [smokeHours, setSmokeHours] = useState<SmokeHorizon>(6)
+  const [smokeTracks, setSmokeTracks] = useState<SmokeWindTrack[]>([])
+  const [smokeLoading, setSmokeLoading] = useState(false)
+  const [smokeError, setSmokeError] = useState('')
+  const [smokeUpdatedAt, setSmokeUpdatedAt] = useState<number | null>(null)
+  const [smokeRetryNonce, setSmokeRetryNonce] = useState(0)
+  const smokeBypassNext = useRef(false)
+  const [smokeSummaryPlaces, setSmokeSummaryPlaces] = useState<SmokeAffectedPlace[]>([])
+  const [smokeSummaryLoading, setSmokeSummaryLoading] = useState(false)
+  const [smokeDetailPlaces, setSmokeDetailPlaces] = useState<SmokeAffectedPlace[]>([])
+  const [smokeDetailLoading, setSmokeDetailLoading] = useState(false)
+  const smokeDetailRequestId = useRef(0)
+  const smokeDetailController = useRef<AbortController | null>(null)
   const [search, setSearch] = useState('')
   const [results, setResults] = useState<SearchResult[]>([])
   const [searchLoading, setSearchLoading] = useState(false)
@@ -206,11 +287,14 @@ export default function App() {
   const markerTimeout = useRef(0)
   const areaRequestId = useRef(0)
   const areaController = useRef<AbortController | null>(null)
+  const smokeSources = useMemo(() => groupSignificantHotspots(data.hotspots), [data.hotspots])
+  const smokeSourceKey = smokeSources.map((source) => `${source.id}:${source.hotspotCount}:${Math.round(source.totalFrp)}`).join('|')
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
     document.documentElement.style.colorScheme = theme
-    document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#101a23' : '#eaf0f5')
+    const pageColor = getComputedStyle(document.documentElement).getPropertyValue('--bg-page').trim()
+    document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')?.setAttribute('content', pageColor)
     if (themeManual) {
       try { localStorage.setItem('karhutla-theme', theme) } catch { /* localStorage may be unavailable */ }
     }
@@ -297,6 +381,56 @@ export default function App() {
     if (!windPoints && !windStarted.current) loadWind()
   }
 
+  const toggleSmoke = () => {
+    if (smokeOn) {
+      setSmokeOn(false)
+      if (detail?.kind === 'smoke') {
+        smokeDetailController.current?.abort()
+        smokeDetailRequestId.current += 1
+        setDetail(null)
+      }
+      return
+    }
+    setSmokeOn(true)
+    if (isMobileMap()) setLayersOpen(false)
+  }
+  const retrySmoke = () => {
+    smokeBypassNext.current = true
+    setSmokeRetryNonce((nonce) => nonce + 1)
+  }
+
+  useEffect(() => {
+    if (!smokeOn) return
+    if (data.status === 'loading' && data.hotspots.length === 0) {
+      setSmokeLoading(true)
+      return
+    }
+    if (!smokeSources.length) {
+      setSmokeTracks([])
+      setSmokeError('')
+      setSmokeLoading(false)
+      return
+    }
+    let cancelled = false
+    const bypassCache = smokeBypassNext.current
+    smokeBypassNext.current = false
+    setSmokeLoading(true)
+    setSmokeError('')
+    loadHourlySmokeWinds(smokeSources, bypassCache)
+      .then((tracks) => {
+        if (cancelled) return
+        setSmokeTracks(tracks)
+        setSmokeUpdatedAt(Date.now())
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return
+        setSmokeTracks([])
+        setSmokeError(error instanceof Error ? error.message : 'Data angin untuk prediksi asap gagal dimuat.')
+      })
+      .finally(() => { if (!cancelled) setSmokeLoading(false) })
+    return () => { cancelled = true }
+  }, [smokeOn, smokeSourceKey, smokeRetryNonce, data.status])
+
   useEffect(() => {
     if (!pm25Started.current && !pm25Points) loadAir()
     if (!windStarted.current && !windPoints) loadWind()
@@ -310,6 +444,75 @@ export default function App() {
 
   const retryAir = () => { setPM25Points(null); loadAir(true) }
   const retryWind = () => { setWindPoints(null); loadWind(true) }
+  const smokePredictions = useMemo(() => smokeTracks
+    .map((track) => buildSmokePrediction(track, smokeHours))
+    .filter((prediction): prediction is SmokePrediction => prediction !== null)
+    .sort((a, b) => b.source.totalFrp - a.source.totalFrp || b.source.hotspotCount - a.source.hotspotCount), [smokeTracks, smokeHours])
+
+  useEffect(() => {
+    if (!smokeOn || !smokePredictions.length) {
+      setSmokeSummaryPlaces([])
+      setSmokeSummaryLoading(false)
+      return
+    }
+    const controller = new AbortController()
+    setSmokeSummaryPlaces([])
+    setSmokeSummaryLoading(true)
+    const topPlumes = smokePredictions.slice(0, 5)
+    Promise.all(topPlumes.map(async (prediction) => {
+      const end = prediction.route[prediction.route.length - 1]
+      try {
+        const place = await reverseSmokeArea(end.lat, end.lng, controller.signal)
+        return { sourceId: prediction.source.id, place, etaHour: end.hour, hotspotCount: prediction.source.hotspotCount }
+      } catch {
+        return null
+      }
+    })).then((results) => {
+      if (controller.signal.aborted) return
+      const unique = new Map<string, SmokeAffectedPlace>()
+      for (const result of results) {
+        if (!result) continue
+        const placeKey = result.place.name.toLocaleLowerCase('id-ID')
+        if (!unique.has(placeKey)) unique.set(placeKey, result)
+      }
+      setSmokeSummaryPlaces([...unique.values()].slice(0, 5))
+    }).finally(() => {
+      if (!controller.signal.aborted) setSmokeSummaryLoading(false)
+    })
+    return () => controller.abort()
+  }, [smokeOn, smokePredictions])
+
+  const selectSmokePrediction = useCallback((prediction: SmokePrediction) => {
+    const requestId = ++smokeDetailRequestId.current
+    smokeDetailController.current?.abort()
+    const controller = new AbortController()
+    smokeDetailController.current = controller
+    setDetail({ kind: 'smoke', sourceId: prediction.source.id })
+    setSmokeDetailPlaces([])
+    setSmokeDetailLoading(true)
+    setLayersOpen(false)
+    if (isMobileMap()) setLegendOpen(false)
+    const samples = smokeRouteSamples(prediction, 4)
+    Promise.all(samples.map(async (point) => {
+      try {
+        const place = await reverseSmokeArea(point.lat, point.lng, controller.signal)
+        return { sourceId: prediction.source.id, place, etaHour: point.hour, hotspotCount: prediction.source.hotspotCount }
+      } catch {
+        return null
+      }
+    })).then((results) => {
+      if (controller.signal.aborted || requestId !== smokeDetailRequestId.current) return
+      const unique = new Map<string, SmokeAffectedPlace>()
+      for (const result of results) {
+        if (!result) continue
+        const placeKey = result.place.name.toLocaleLowerCase('id-ID')
+        if (!unique.has(placeKey)) unique.set(placeKey, result)
+      }
+      setSmokeDetailPlaces([...unique.values()])
+    }).finally(() => {
+      if (!controller.signal.aborted && requestId === smokeDetailRequestId.current) setSmokeDetailLoading(false)
+    })
+  }, [])
 
   useEffect(() => {
     const text = search.trim()
@@ -366,6 +569,8 @@ export default function App() {
   }, null as { hotspot: Hotspot; distance: number } | null) : null
   const updateLabel = (time: number | null) => time ? `Diperbarui ${new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit' }).format(time)}` : 'Belum ada data'
   const showSkeleton = data.status === 'loading'
+  const selectedSmoke = detail?.kind === 'smoke' ? smokePredictions.find((prediction) => prediction.source.id === detail.sourceId) ?? null : null
+  const smokeStatus = smokeError || (data.status === 'loading' && data.hotspots.length === 0 ? 'Menunggu data hotspot…' : smokeLoading ? 'Mengambil data angin per jam…' : smokeSources.length === 0 ? 'Belum ada kelompok hotspot signifikan' : updateLabel(smokeUpdatedAt))
   const isMobileMap = () => window.matchMedia('(max-width: 767px)').matches
   const toggleLayerPanel = () => {
     const opening = !layersOpen
@@ -424,7 +629,7 @@ export default function App() {
   }
   return <div className="app-shell flex flex-col">
     <header className="app-header">
-      <div className="brand"><span className="brand-mark"><FlameMark /></span><span><h1 className="brand-title">Karhutla Detection</h1><p className="brand-subtitle">Pemantauan titik panas Indonesia</p></span></div>
+      <div className="brand"><span className="brand-mark"><FlameMark /></span><span><h1 className="brand-title">GENI</h1><p className="brand-subtitle">Pemantauan titik panas Indonesia</p></span></div>
       <div className="header-controls">
         <div className="desktop-range"><RangeControl value={range} onChange={setRange} /></div>
         <span className="count-chip" aria-live="polite">Total hotspot: {data.hotspots.length ? data.hotspots.length.toLocaleString('id-ID') : data.status === 'ready' ? '0' : <span className="status-skeleton" aria-label="Memuat jumlah hotspot" />}</span>
@@ -435,14 +640,15 @@ export default function App() {
     <main className="map-stage">
       <MapContainer center={[-2.5, 118]} zoom={5} minZoom={5} preferCanvas zoomControl={false} maxBounds={[[INDONESIA_BOUNDS.south, INDONESIA_BOUNDS.west], [INDONESIA_BOUNDS.north, INDONESIA_BOUNDS.east]]} maxBoundsViscosity={1} className="leaflet-map" scrollWheelZoom>
         <ZoomControl position="bottomright" />
-        <TileLayer key={theme} attribution='&copy; <a href="https://carto.com/attributions">CARTO</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' url={hasCartoKey ? cartoTileUrl(theme === 'dark' ? 'dark_all' : 'voyager_nolabels') : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'} />
-        {hasCartoKey && theme === 'light' && <LabelsLayer />}
+        <TileLayer key={theme} attribution='&copy; <a href="https://carto.com/attributions">CARTO</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' url={hasCartoKey ? cartoTileUrl(theme === 'dark' ? 'dark_nolabels' : 'positron_nolabels') : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'} />
+        {hasCartoKey && <LabelsLayer theme={theme} />}
         <MapAttributions />
         <MapClickInspector onMapClick={inspectMapPoint} />
         <MapFocus focus={focus} />
         <HeatLayer hotspots={data.hotspots} visible={heatOn} />
         {airOn && pm25Points && <PM25Layer points={pm25Points} />}
         {windOn && windPoints && <WindLayer points={windPoints} />}
+        {smokeOn && smokePredictions.length > 0 && <SmokeLayer predictions={smokePredictions} onSelect={selectSmokePrediction} />}
         {firesOn && <HotspotLayer hotspots={data.hotspots} onSelect={(hotspot) => { setDetail(hotspot ? { kind: 'hotspot', hotspot } : null); if (hotspot) { setLayersOpen(false); if (isMobileMap()) setLegendOpen(false) } }} />}
         {searchTarget && <CircleMarker center={[searchTarget.lat, searchTarget.lng]} radius={8} pathOptions={{ color: MAP_OVERLAY_COLORS.boundary, weight: 3, fillColor: MAP_MARKER_COLORS.search, fillOpacity: 1 }} />}
         {userPosition && <CircleMarker center={[userPosition.lat, userPosition.lng]} radius={8} pathOptions={{ color: MAP_OVERLAY_COLORS.boundary, weight: 3, fillColor: MAP_MARKER_COLORS.location, fillOpacity: 1 }} />}
@@ -454,11 +660,12 @@ export default function App() {
         </div>
         <button type="button" className="locate-button" aria-label="Lokasi saya" title="Lokasi saya" onClick={locateMe}>⊙</button>
       </div>
-      {detail && <section className={`detail-card${detail.kind === 'pm25' ? ' pm25-detail' : ''}`} aria-label={detail.kind === 'hotspot' ? 'Detail titik panas' : detail.kind === 'pm25' ? 'Detail kualitas udara' : detail.kind === 'area' ? 'Detail wilayah, cuaca, dan kualitas udara' : 'Detail lokasi saya'}>
-        <div className="detail-title"><span>{detail.kind === 'hotspot' ? 'Titik panas' : detail.kind === 'pm25' ? 'Kualitas udara' : detail.kind === 'area' ? detail.district : 'Lokasi saya'}</span><button className="detail-close" type="button" aria-label="Tutup kartu" onClick={() => setDetail(null)}>×</button></div>
+      {detail && <section className={`detail-card${detail.kind === 'pm25' ? ' pm25-detail' : ''}`} aria-label={detail.kind === 'hotspot' ? 'Detail titik panas' : detail.kind === 'pm25' ? 'Detail kualitas udara' : detail.kind === 'area' ? 'Detail wilayah, cuaca, dan kualitas udara' : detail.kind === 'smoke' ? 'Detail prediksi sebaran asap' : 'Detail lokasi saya'}>
+        <div className="detail-title"><span>{detail.kind === 'hotspot' ? 'Titik panas' : detail.kind === 'pm25' ? 'Kualitas udara' : detail.kind === 'area' ? detail.district : detail.kind === 'smoke' ? 'Prediksi arah sebaran asap' : 'Lokasi saya'}</span><button className="detail-close" type="button" aria-label="Tutup kartu" onClick={() => { smokeDetailController.current?.abort(); setDetail(null) }}>×</button></div>
         {detail.kind === 'area' && <AreaDetailCard detail={detail} />}
         {detail.kind === 'hotspot' && <HotspotDetail hotspot={detail.hotspot} />}
         {detail.kind === 'pm25' && <PMDetail value={detail.value} />}
+        {detail.kind === 'smoke' && selectedSmoke && <SmokeDetailCard prediction={selectedSmoke} places={smokeDetailPlaces} placesLoading={smokeDetailLoading} />}
         {detail.kind === 'location' && <div><div className="detail-value">{pm25Sample === null ? '—' : pm25Sample.toFixed(1)} <small>µg/m³</small></div><span className="badge">{pm25Sample === null ? 'PM2.5 belum tersedia' : pm25Category(pm25Sample)}</span><p className="detail-line">PM2.5: {pm25Sample === null ? 'Aktifkan layer kualitas udara untuk memuat grid.' : healthAdvice(pm25Category(pm25Sample))}</p><p className="detail-line">Hotspot terdekat: {nearestHotspot ? `${nearestHotspot.distance.toFixed(1)} km` : 'Data belum tersedia'}</p></div>}
       </section>}
       {locationError && <div className="location-error glass-card" role="alert">{locationError}<button className="detail-close" aria-label="Tutup pesan lokasi" onClick={() => setLocationError('')}>×</button></div>}
@@ -472,15 +679,28 @@ export default function App() {
           <LayerRow icon="▱" label="Heatmap kepadatan" active={heatOn} onToggle={() => setHeatOn((on) => !on)} loading={showSkeleton} status={data.status === 'error' ? data.error : updateLabel(updatedAt)} error={data.status === 'error'} onRetry={retryHotspots} />
           <LayerRow icon="◉" label="Kualitas udara (PM2.5)" active={airOn} onToggle={toggleAir} loading={pm25Loading} status={pm25Error || updateLabel(pm25UpdatedAt)} error={Boolean(pm25Error)} onRetry={retryAir} />
           <LayerRow icon="≋" label="Angin" active={windOn} onToggle={toggleWind} loading={windLoading} status={windError || updateLabel(windUpdatedAt)} error={Boolean(windError)} onRetry={retryWind} />
+          <LayerRow icon="➤" label="Arah asap" active={smokeOn} onToggle={toggleSmoke} loading={smokeOn && (smokeLoading || (data.status === 'loading' && !data.hotspots.length))} status={smokeStatus} error={Boolean(smokeError)} onRetry={retrySmoke} />
+          {smokeOn && <div className="smoke-controls">
+            <SmokeHorizonControl value={smokeHours} onChange={(hours) => { setSmokeHours(hours); if (detail?.kind === 'smoke') setDetail(null) }} />
+            <div className="smoke-summary">
+              <strong>Kota yang berpotensi terdampak asap</strong>
+              {smokeError && <p className="smoke-error">{smokeError}</p>}
+              {!smokeError && smokeLoading && <p className="detail-muted">Menghitung jalur sebaran…</p>}
+              {!smokeError && !smokeLoading && !smokeSources.length && <p className="detail-muted">Belum ada kelompok hotspot yang memenuhi ambang prediksi.</p>}
+              {!smokeError && !smokeLoading && smokeSummaryLoading && <p className="detail-muted">Mencari kota di sekitar koridor asap…</p>}
+              {!smokeError && !smokeLoading && !smokeSummaryLoading && smokeSummaryPlaces.length === 0 && smokePredictions.length > 0 && <p className="detail-muted">Nama wilayah belum tersedia.</p>}
+              {!smokeError && smokeSummaryPlaces.map(({ sourceId, place, etaHour, hotspotCount }) => <div className="smoke-summary-row" key={`${sourceId}-${place.name}`}><span>{place.name}{place.region ? `, ${place.region}` : ''}</span><small>~+{etaHour} jam · {hotspotCount} hotspot</small></div>)}
+            </div>
+          </div>}
         </div>
       </section>
       <button type="button" className="layers-launcher" aria-label={layersOpen ? 'Tutup lapisan peta' : 'Buka lapisan peta'} onClick={toggleLayerPanel}>☷<br />Lapisan</button>
 
-      {(airOn || windOn || heatOn || firesOn) && <section className={`legend-card glass-card${legendOpen ? '' : ' collapsed'}${layersOpen ? ' layers-open' : ''}`} aria-label="Legenda peta">
+      {(airOn || windOn || heatOn || firesOn || smokeOn) && <section className={`legend-card glass-card${legendOpen ? '' : ' collapsed'}${layersOpen ? ' layers-open' : ''}`} aria-label="Legenda peta">
         <button className="legend-mobile-toggle" type="button" aria-label={legendOpen ? 'Tutup legenda peta' : 'Buka legenda peta'} aria-expanded={legendOpen} onClick={toggleLegend}><span className="legend-desktop-label">Legenda peta</span><span className="legend-mobile-label">ⓘ Legenda</span><span aria-hidden="true">{legendOpen ? '×' : '⌃'}</span></button>
         <div className="legend-content">
           {firesOn && <section className="legend-group" aria-label="Legenda titik panas"><p className="legend-title">Titik panas</p>
-            <div className="cluster-legend-list">{CLUSTER_CATEGORIES.map(({ label, color }, index) => <div className="cluster-legend-item" key={label}><span className="cluster-swatch" style={{ backgroundColor: color }}>{[5, 24, 80, 240][index]}</span><span>{label}</span></div>)}</div>
+            <div className="cluster-legend-list">{CLUSTER_CATEGORIES.map(({ label, color, textColor }, index) => <div className="cluster-legend-item" key={label}><span className="cluster-swatch" style={{ backgroundColor: color, color: textColor }}>{[5, 24, 80, 240][index]}</span><span>{label}</span></div>)}</div>
             <div className="legend-symbol-row"><span className="fire-legend-disc"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2c0 0-1.5 2.5-3.5 5S6 12 6 14.5C6 18 8.7 21 12 21s6-3 6-6.5c0-3-1.5-5.5-3.5-8S12 2 12 2z" fill={FIRE_COLORS.outer}/><path d="M12 13c-1.5 1.4-2.7 2.6-2.7 4.1 0 1.6 1.2 2.8 2.7 2.8s2.7-1.2 2.7-2.8c0-1.5-1.2-2.7-2.7-4.1z" fill={FIRE_COLORS.inner}/></svg></span><span>1 titik panas individual (belum tergabung)</span></div>
             {searchTarget && <div className="legend-symbol-row"><span className="legend-location-dot" style={{ backgroundColor: MAP_MARKER_COLORS.search, borderColor: MAP_OVERLAY_COLORS.boundary }}/><span>Lokasi hasil pencarian</span></div>}
             {userPosition && <div className="legend-symbol-row"><span className="legend-location-dot" style={{ backgroundColor: MAP_MARKER_COLORS.location, borderColor: MAP_OVERLAY_COLORS.boundary }}/><span>Lokasi saya</span></div>}
@@ -488,10 +708,11 @@ export default function App() {
           {heatOn && <section className="legend-group" aria-label="Legenda heatmap kepadatan"><p className="legend-title">Heatmap kebakaran · intensitas FRP & tumpang tindih hotspot</p><div className="legend-gradient" style={{ background: `linear-gradient(90deg,${Object.values(HEAT_GRADIENT).join(',')})` }} /><div className="legend-labels"><span>Rendah<br/>hijau/kuning</span><span>Sedang<br/>oranye</span><span>Tinggi<br/>merah/marun</span></div></section>}
           {airOn && <section className="legend-group" aria-label="Legenda kualitas udara PM2.5"><p className="legend-title">Kualitas udara · PM2.5 (µg/m³)</p><div className="legend-gradient" style={{ background: `linear-gradient(90deg,${AQI_COLORS.map(({ color }) => color).join(',')})` }} /><div className="legend-labels">{AQI_COLORS.map(({ label }, index) => { const shortLabel = index === 2 ? 'Sensitif' : label; return <span key={label}><span className="legend-category-full">{label}</span><span className="legend-category-short">{shortLabel}</span><br/><small>{AQI_BREAKPOINTS[index]}{index < AQI_BREAKPOINTS.length - 1 ? `–${(AQI_BREAKPOINTS[index + 1] - 0.1).toFixed(1)}` : '+'}</small></span> })}</div><div className="legend-symbol-row boundary-legend-row"><span className="boundary-legend-line" style={{ backgroundColor: MAP_OVERLAY_COLORS.boundary }}/><span>Garis putih tipis: batas wilayah Indonesia</span></div></section>}
           {windOn && <section className="legend-group" aria-label="Legenda partikel angin"><p className="legend-title">Angin</p><div className="wind-legend"><span className="wind-line-swatch">〰</span><span>Partikel putih menunjukkan arah aliran</span><strong>0 — 5 — 10+ m/s</strong></div></section>}
+          {smokeOn && <section className="legend-group" aria-label="Legenda prediksi arah asap"><p className="legend-title">Prediksi arah sebaran asap (+{smokeHours} jam)</p><div className="legend-symbol-row"><span className="smoke-legend-swatch" style={{ backgroundColor: SMOKE_COLORS.fill }}/><span>Koridor plume perkiraan; panah menunjukkan arah gerak</span></div><p className="smoke-disclaimer">Perkiraan sederhana berdasarkan arah angin, bukan prakiraan resmi BMKG.</p></section>}
         </div>
       </section>}
-      {bootLoading && <div className="loading-screen" role="status" aria-live="polite" aria-label="Memuat data Karhutla Detection">
-        <div className="loading-card"><span className="loading-flame"><FlameMark /></span><strong>Karhutla Detection</strong><span className="loading-caption">Menyiapkan pemantauan titik panas Indonesia</span><span className="loading-progress" role="progressbar" aria-label="Memuat data awal"><i /></span></div>
+      {bootLoading && <div className="loading-screen" role="status" aria-live="polite" aria-label="Memuat GENI">
+        <div className="loading-card"><span className="loading-flame"><FlameMark /></span><strong>GENI</strong><span className="loading-caption">Menyiapkan pemantauan titik panas Indonesia</span><span className="loading-progress" role="progressbar" aria-label="Memuat data awal"><i /></span></div>
       </div>}
     </main>
   </div>
@@ -506,6 +727,6 @@ function HotspotDetail({ hotspot }: { hotspot: Hotspot }) {
 
 function PMDetail({ value }: { value: number }) {
   const category = pm25Category(value)
-  const color = AQI_COLORS.find((item) => item.label === category)?.color ?? '#607488'
-  return <><div className="detail-value">{value.toFixed(1)} <small>µg/m³</small></div><span className="badge" style={{ color, background: `${color}22` }}>{category}</span><p className="detail-line">{healthAdvice(category)}</p></>
+  const color = AQI_COLORS.find((item) => item.label === category)?.color ?? 'var(--text-muted)'
+  return <><div className="detail-value">{value.toFixed(1)} <small>µg/m³</small></div><span className="badge" style={{ color: 'var(--text)', background: `color-mix(in srgb,${color} 24%,var(--bg-card))` }}>{category}</span><p className="detail-line">{healthAdvice(category)}</p></>
 }

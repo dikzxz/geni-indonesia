@@ -1,5 +1,21 @@
 export type WindPoint = { lat: number; lng: number; u: number; v: number }
 
+const EARTH_RADIUS_KM = 6371.0088
+
+export function windMovementBearing(directionFrom: number): number {
+  return (directionFrom + 180) % 360
+}
+
+export function destinationPoint(start: { lat: number; lng: number }, bearingDeg: number, distanceKm: number) {
+  const angularDistance = distanceKm / EARTH_RADIUS_KM
+  const bearing = bearingDeg * Math.PI / 180
+  const latitude1 = start.lat * Math.PI / 180
+  const longitude1 = start.lng * Math.PI / 180
+  const latitude2 = Math.asin(Math.sin(latitude1) * Math.cos(angularDistance) + Math.cos(latitude1) * Math.sin(angularDistance) * Math.cos(bearing))
+  const longitude2 = longitude1 + Math.atan2(Math.sin(bearing) * Math.sin(angularDistance) * Math.cos(latitude1), Math.cos(angularDistance) - Math.sin(latitude1) * Math.sin(latitude2))
+  return { lat: latitude2 * 180 / Math.PI, lng: ((longitude2 * 180 / Math.PI + 540) % 360) - 180 }
+}
+
 const CACHE_KEY = 'open-meteo-wind-grid'
 const CACHE_TTL_MS = 60 * 60 * 1000
 const GRID_STEP = 2

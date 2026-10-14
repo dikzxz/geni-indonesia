@@ -125,30 +125,22 @@ export function parseHotspots(csv: string): Hotspot[] {
 }
 
 export async function fetchHotspots(rangeDays: number = DEFAULT_RANGE): Promise<Hotspot[]> {
-  const key = import.meta.env.VITE_FIRMS_MAP_KEY as string | undefined
-  if (!key) {
-    throw new Error(
-      'Kunci API VITE_FIRMS_MAP_KEY belum diatur. Isi file .env.local lalu jalankan ulang aplikasi.',
-    )
-  }
-  const url = `https://firms.modaps.eosdis.nasa.gov/api/area/csv/${key}/VIIRS_NOAA20_NRT/95,-11,141,6/${rangeDays}`
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
   let response: Response
   try {
-    response = await fetch(url, { signal: controller.signal })
+    response = await fetch(`/api/hotspots?days=${rangeDays}`, { signal: controller.signal })
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
       throw new Error('Permintaan data hotspot terlalu lama. Periksa koneksi lalu coba lagi.')
     }
-    throw new Error('Gagal terhubung ke server NASA FIRMS. Periksa koneksi internet Anda.')
+    throw new Error('Gagal terhubung ke server hotspot. Periksa koneksi internet Anda.')
   } finally {
     clearTimeout(timeout)
   }
   if (!response.ok) {
-    throw new Error(
-      `Gagal memuat data hotspot dari NASA FIRMS (HTTP ${response.status}). Periksa kembali kunci API Anda.`,
-    )
+    const errorBody = await response.json().catch(() => null) as { error?: string } | null
+    throw new Error(errorBody?.error ?? `Gagal memuat data hotspot (HTTP ${response.status}).`)
   }
   return parseHotspots(await response.text())
 }
