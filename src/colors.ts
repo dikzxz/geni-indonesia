@@ -7,6 +7,8 @@ export const AQI_COLORS = [
   { label: 'Berbahaya', color: '#8B4C5C' },
 ] as const
 
+export const AQI_BREAKPOINTS = [0, 12.1, 35.5, 55.5, 150.5, 250.5] as const
+
 export const HEAT_GRADIENT = {
   0.2: '#a6d96a',
   0.4: '#ffe14d',

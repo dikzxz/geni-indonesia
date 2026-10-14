@@ -1,5 +1,5 @@
 import 'leaflet/dist/leaflet.css'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { MapContainer, Popup, TileLayer, useMap } from 'react-leaflet'
 import {
   DEFAULT_RANGE,
@@ -14,6 +14,8 @@ import HeatLayer from './HeatLayer'
 import HotspotLayer from './HotspotLayer'
 import { AQI_COLORS, DASHBOARD_COLORS } from './colors'
 import { cartoTileUrl, hasCartoKey } from './carto'
+import PM25Layer from './PM25Layer'
+import { loadPM25Grid, type PM25Point } from './pm25'
 
 const LABEL_PANE = 'voyagerLabels'
 
@@ -53,6 +55,30 @@ export default function App() {
   const [heatOn, setHeatOn] = useState(true)
   const [firesOn, setFiresOn] = useState(true)
   const [layersOpen, setLayersOpen] = useState(true)
+  const [airOn, setAirOn] = useState(false)
+  const [pm25Points, setPM25Points] = useState<PM25Point[] | null>(null)
+  const [pm25Loading, setPM25Loading] = useState(false)
+  const [pm25Error, setPM25Error] = useState('')
+  const pm25Started = useRef(false)
+
+  const toggleAir = () => {
+    if (airOn) {
+      setAirOn(false)
+      return
+    }
+    setAirOn(true)
+    if (pm25Points || pm25Started.current) return
+    pm25Started.current = true
+    setPM25Loading(true)
+    setPM25Error('')
+    loadPM25Grid()
+      .then(setPM25Points)
+      .catch((error: unknown) => {
+        pm25Started.current = false
+        setPM25Error(error instanceof Error ? error.message : 'Data kualitas udara gagal dimuat.')
+      })
+      .finally(() => setPM25Loading(false))
+  }
 
   useEffect(() => {
     setSelected(null)
@@ -133,6 +159,7 @@ export default function App() {
             url={hasCartoKey ? cartoTileUrl('voyager_nolabels') : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png'}
           />
           <HeatLayer hotspots={data.hotspots} visible={heatOn} />
+          {airOn && pm25Points && <PM25Layer points={pm25Points} />}
           {firesOn && <HotspotLayer
               hotspots={data.hotspots}
               onSelect={(hotspot) => setSelected(hotspot ? { ...hotspot } : null)}
@@ -161,7 +188,9 @@ export default function App() {
           {layersOpen && <div className="mt-2 flex flex-col gap-2">
             <LayerButton icon="🔥" label="Kebakaran" active={firesOn} onClick={() => setFiresOn((on) => !on)} />
             <LayerButton icon="🌡️" label="Heatmap kepadatan" active={heatOn} onClick={() => setHeatOn((on) => !on)} />
-            <LayerButton icon="🌫️" label="Kualitas udara (segera)" active={false} disabled />
+            <LayerButton icon="🌫️" label="Kualitas udara (PM2.5)" active={airOn} onClick={toggleAir} />
+            {pm25Loading && <p role="status" className="px-3 text-xs text-slate-600">Memuat data kualitas udara…</p>}
+            {pm25Error && <p role="alert" className="px-3 text-xs text-red-700">{pm25Error}</p>}
           </div>}
         </section>
         <div aria-label="Legenda kategori kualitas udara" className="absolute bottom-3 left-3 right-3 z-[1050] flex snap-x gap-1 overflow-x-auto rounded-2xl border border-slate-200 bg-white/95 p-2 shadow-lg backdrop-blur sm:left-1/2 sm:right-auto sm:w-max sm:max-w-[calc(100%-2rem)] sm:-translate-x-1/2">
