@@ -26,6 +26,7 @@ export const DEFAULT_RANGE = RANGE_OPTIONS[0].days
 
 const CACHE_PREFIX = 'firms-hotspots:'
 const CACHE_TTL_MS = 30 * 60 * 1000
+const REQUEST_TIMEOUT_MS = 10_000
 
 export function readHotspotCache(rangeDays: number): Hotspot[] | null {
   try {
@@ -35,6 +36,17 @@ export function readHotspotCache(rangeDays: number): Hotspot[] | null {
     if (!Array.isArray(parsed.hotspots) || typeof parsed.savedAt !== 'number') return null
     if (Date.now() - parsed.savedAt > CACHE_TTL_MS) return null
     return parsed.hotspots
+  } catch {
+    return null
+  }
+}
+
+export function readStaleHotspotCache(rangeDays: number): Hotspot[] | null {
+  try {
+    const raw = sessionStorage.getItem(CACHE_PREFIX + rangeDays)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { savedAt?: number; hotspots?: Hotspot[] }
+    return Array.isArray(parsed.hotspots) && typeof parsed.savedAt === 'number' ? parsed.hotspots : null
   } catch {
     return null
   }
@@ -120,11 +132,18 @@ export async function fetchHotspots(rangeDays: number = DEFAULT_RANGE): Promise<
     )
   }
   const url = `https://firms.modaps.eosdis.nasa.gov/api/area/csv/${key}/VIIRS_NOAA20_NRT/95,-11,141,6/${rangeDays}`
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
   let response: Response
   try {
-    response = await fetch(url)
-  } catch {
+    response = await fetch(url, { signal: controller.signal })
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new Error('Permintaan data hotspot terlalu lama. Periksa koneksi lalu coba lagi.')
+    }
     throw new Error('Gagal terhubung ke server NASA FIRMS. Periksa koneksi internet Anda.')
+  } finally {
+    clearTimeout(timeout)
   }
   if (!response.ok) {
     throw new Error(

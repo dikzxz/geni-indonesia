@@ -76,8 +76,8 @@ function logGrid(points: PM25Point[], source: string) {
   }
 }
 
-export async function loadPM25Grid(): Promise<PM25Point[]> {
-  const cached = readPM25Cache()
+export async function loadPM25Grid(bypassCache = false): Promise<PM25Point[]> {
+  const cached = bypassCache ? null : readPM25Cache()
   if (cached) {
     logGrid(cached, 'cache')
     return cached

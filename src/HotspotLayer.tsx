@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Marker, useMap } from 'react-leaflet'
 import Supercluster from 'supercluster'
 import type { Hotspot } from './firms'
-import { CLUSTER_COLORS, FIRE_COLORS } from './colors'
+import { clusterColor, FIRE_COLORS } from './colors'
 
 type ViewState = {
   bounds: [number, number, number, number]
@@ -30,11 +30,10 @@ const clusterIconCache = new Map<number, DivIcon>()
 function clusterIcon(count: number): DivIcon {
   const cached = clusterIconCache.get(count)
   if (cached !== undefined) return cached
-  const color =
-    count >= 200 ? CLUSTER_COLORS.large : count >= 50 ? CLUSTER_COLORS.medium : count >= 10 ? CLUSTER_COLORS.small : CLUSTER_COLORS.few
+  const color = clusterColor(count)
   const icon = divIcon({
     className: '',
-    html: `<div style="width:40px;height:40px;border-radius:50%;background:${color};border:2px solid rgba(255,255,255,.9);box-shadow:0 1px 4px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;color:#fff;font:700 12px/1 system-ui,sans-serif">${count}</div>`,
+    html: `<div role="img" aria-label="${count} titik panas dalam cluster" title="${count} titik panas dalam cluster" style="width:40px;height:40px;border-radius:50%;background:${color};border:2px solid rgba(255,255,255,.9);box-shadow:0 1px 4px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;color:#fff;font:700 12px/1 system-ui,sans-serif">${count}</div>`,
     iconSize: [40, 40],
     iconAnchor: [20, 20],
   })

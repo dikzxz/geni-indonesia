@@ -2,10 +2,11 @@ import { useEffect, useMemo } from 'react'
 import { DomUtil } from 'leaflet'
 import { useMap } from 'react-leaflet'
 import { createWindInterpolator, type WindPoint } from './wind'
+import { MAP_OVERLAY_COLORS } from './colors'
 
 const PANE_NAME = 'windParticlePane'
-const VISUAL_SPEED_FACTOR = 0.22
-const TRAIL_FADE = 0.94
+const VISUAL_SPEED_FACTOR = 0.28
+const TRAIL_FADE = 0.965
 
 type Particle = { x: number; y: number; age: number }
 
@@ -72,8 +73,8 @@ export default function WindLayer({ points }: { points: WindPoint[] }) {
       ctx.fillStyle = `rgba(0, 0, 0, ${TRAIL_FADE})`
       ctx.fillRect(0, 0, size.x, size.y)
       ctx.globalCompositeOperation = 'source-over'
-      ctx.strokeStyle = 'rgba(255,255,255,0.72)'
-      ctx.lineWidth = 1
+      ctx.strokeStyle = MAP_OVERLAY_COLORS.windParticle
+      ctx.lineWidth = 2
       ctx.beginPath()
       for (const particle of particles) {
         if (particle.age <= 0 || particle.x < 0 || particle.x >= size.x || particle.y < 0 || particle.y >= size.y) {
@@ -82,8 +83,9 @@ export default function WindLayer({ points }: { points: WindPoint[] }) {
         }
         const { lat, lng } = map.containerPointToLatLng([particle.x, particle.y])
         const { u, v } = interpolate(lat, lng)
-        const nextX = particle.x + u * VISUAL_SPEED_FACTOR * (delta / 16)
-        const nextY = particle.y - v * VISUAL_SPEED_FACTOR * (delta / 16)
+        const motionFactor = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? VISUAL_SPEED_FACTOR * 0.55 : VISUAL_SPEED_FACTOR
+        const nextX = particle.x + u * motionFactor * (delta / 16)
+        const nextY = particle.y - v * motionFactor * (delta / 16)
         ctx.moveTo(particle.x, particle.y)
         ctx.lineTo(nextX, nextY)
         particle.x = nextX
@@ -99,7 +101,8 @@ export default function WindLayer({ points }: { points: WindPoint[] }) {
       stop()
       clear()
       const size = map.getSize()
-      const count = Math.min(3000, Math.max(40, Math.floor((size.x * size.y) / 1500)))
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      const count = Math.min(reducedMotion ? 120 : 3000, Math.max(reducedMotion ? 30 : 40, Math.floor((size.x * size.y) / 1100)))
       particles = Array.from({ length: count }, () => randomParticle(size.x, size.y))
       frame = requestAnimationFrame(animate)
     }

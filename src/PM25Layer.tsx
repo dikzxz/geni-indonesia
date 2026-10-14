@@ -1,14 +1,17 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo } from 'react'
 import { DomUtil } from 'leaflet'
-import { GeoJSON as GeoJSONLayer, Popup, useMap } from 'react-leaflet'
-import { createPM25Interpolator, pm25Category, pm25Color, type PM25Point } from './pm25'
+import { GeoJSON as GeoJSONLayer, useMap } from 'react-leaflet'
+import { createPM25Interpolator, pm25Color, type PM25Point } from './pm25'
 import { INDONESIA_BOUNDARY } from './indonesia-boundary'
+import { MAP_OVERLAY_COLORS } from './colors'
 
 const PANE_NAME = 'pm25Pane'
 const BOUNDARY_PANE = 'pm25BoundaryPane'
 const PIXEL_STEP = 4
 
-export default function PM25Layer({ points }: { points: PM25Point[] }) {
+export default function PM25Layer({
+  points,
+}: { points: PM25Point[] }) {
   const map = useMap()
   if (!map.getPane(BOUNDARY_PANE)) {
     const pane = map.createPane(BOUNDARY_PANE)
@@ -16,7 +19,6 @@ export default function PM25Layer({ points }: { points: PM25Point[] }) {
     pane.style.pointerEvents = 'none'
   }
   const interpolate = useMemo(() => createPM25Interpolator(points), [points])
-  const [sample, setSample] = useState<{ lat: number; lng: number; value: number } | null>(null)
 
   useEffect(() => {
     let pane = map.getPane(PANE_NAME)
@@ -83,20 +85,11 @@ export default function PM25Layer({ points }: { points: PM25Point[] }) {
     }
     draw()
     map.on('moveend zoomend resize', scheduleDraw)
-    const onClick = (event: { latlng: { lat: number; lng: number } }) => {
-      const { lat, lng } = event.latlng
-      const value = interpolate(lat, lng)
-      setSample(value === null ? null : { lat, lng, value })
-    }
-    map.on('click', onClick)
-
     return () => {
       cancelAnimationFrame(frame)
       map.off('moveend zoomend resize', scheduleDraw)
-      map.off('click', onClick)
       map.attributionControl.removeAttribution('Data kualitas udara: Open-Meteo (CAMS)')
       pane?.removeChild(canvas)
-      setSample(null)
     }
   }, [map, interpolate])
 
@@ -106,16 +99,8 @@ export default function PM25Layer({ points }: { points: PM25Point[] }) {
         data={INDONESIA_BOUNDARY}
         pane={BOUNDARY_PANE}
         interactive={false}
-        style={{ color: '#ffffff', weight: 1, opacity: 0.8, fill: false }}
+        style={{ color: MAP_OVERLAY_COLORS.boundary, weight: 1, opacity: 0.8, fill: false }}
       />
-      {sample && (
-        <Popup position={[sample.lat, sample.lng]}>
-          <div className="text-sm leading-5">
-            <strong>PM2.5: {sample.value.toFixed(1)} µg/m³</strong>
-            <div>{pm25Category(sample.value)}</div>
-          </div>
-        </Popup>
-      )}
     </>
   )
 }

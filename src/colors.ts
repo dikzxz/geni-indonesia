@@ -18,10 +18,24 @@ export const HEAT_GRADIENT = {
 }
 
 export const FIRE_COLORS = { outer: '#F28C38', inner: '#E8505B' }
+export const MAP_MARKER_COLORS = { search: '#E5381F', location: '#2679c9' }
+export const MAP_OVERLAY_COLORS = { boundary: '#ffffff', windParticle: 'rgba(255,255,255,0.9)' }
 export const CLUSTER_COLORS = {
   large: '#7f1d1d',
   medium: '#ef4444',
   small: '#f97316',
   few: '#eab308',
 }
+
+export const CLUSTER_CATEGORIES = [
+  { label: '2–9 hotspot', min: 2, max: 10, color: CLUSTER_COLORS.few },
+  { label: '10–49 hotspot', min: 10, max: 50, color: CLUSTER_COLORS.small },
+  { label: '50–199 hotspot', min: 50, max: 200, color: CLUSTER_COLORS.medium },
+  { label: '200+ hotspot', min: 200, max: Number.POSITIVE_INFINITY, color: CLUSTER_COLORS.large },
+] as const
+
+export function clusterColor(count: number): string {
+  return CLUSTER_CATEGORIES.find(({ min, max }) => count >= min && count < max)?.color ?? CLUSTER_COLORS.large
+}
+
 export const DASHBOARD_COLORS = { header: '#b91c1c', active: '#dc2626' }

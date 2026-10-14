@@ -70,8 +70,8 @@ async function fetchBatch(locations: Array<{ lat: number; lng: number }>): Promi
   }
 }
 
-export async function loadWindGrid(): Promise<WindPoint[]> {
-  const cached = readWindCache()
+export async function loadWindGrid(bypassCache = false): Promise<WindPoint[]> {
+  const cached = bypassCache ? null : readWindCache()
   if (cached) return cached
 
   const points: WindPoint[] = []
