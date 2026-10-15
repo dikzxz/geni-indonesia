@@ -1,5 +1,6 @@
 const ALLOWED_RANGES = new Set(['1', '2', '5'])
-const TIMEOUT_MS = 10_000
+// Leave time for the proxy to merge partial feed results before the client timeout.
+const TIMEOUT_MS = 7_000
 const VIIRS_SOURCES = ['VIIRS_NOAA20_NRT', 'VIIRS_SNPP_NRT', 'VIIRS_NOAA21_NRT'] as const
 
 export type FirmsResponse = {

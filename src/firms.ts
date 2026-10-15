@@ -26,7 +26,7 @@ export const DEFAULT_RANGE = RANGE_OPTIONS[0].days
 
 const CACHE_PREFIX = 'firms-hotspots:'
 const CACHE_TTL_MS = 30 * 60 * 1000
-const REQUEST_TIMEOUT_MS = 10_000
+const REQUEST_TIMEOUT_MS = 15_000
 
 export function readHotspotCache(rangeDays: number): Hotspot[] | null {
   try {
